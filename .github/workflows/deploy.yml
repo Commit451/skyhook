@@ -19,10 +19,15 @@ on:
     branches:
     - 'main'
 
+concurrency:
+  group: cloud-run-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   PROJECT_ID: 'skyhookapi'
   SERVICE: 'skyhook'
   REGION: 'us-central1'
+  IMAGE: us-central1-docker.pkg.dev/skyhookapi/cloud-run-source-deploy/skyhook:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   deploy:
@@ -30,7 +35,9 @@ jobs:
       contents: 'read'
       id-token: 'write'
 
-    runs-on: 'ubuntu-latest'
+    runs-on: [self-hosted, macOS, ARM64, grindavik]
+    env:
+      DOCKER_BUILDER: skyhook-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
     - uses: 'actions/checkout@v4'
 
@@ -40,6 +47,18 @@ jobs:
 
     - uses: 'google-github-actions/setup-gcloud@v2'
 
+    - name: Configure Docker for Artifact Registry
+      run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+    - name: Create temporary Docker builder
+      run: docker buildx create --name "$DOCKER_BUILDER" --driver docker-container
+
+    - name: Build and push container on runner
+      run: |
+        docker buildx build --builder "$DOCKER_BUILDER" \
+          --platform linux/amd64 --provenance=false \
+          --tag "$IMAGE" --push .
+
     - id: 'deploy'
       name: 'deploy'
       uses: 'google-github-actions/deploy-cloudrun@v2'
@@ -47,8 +66,15 @@ jobs:
         service: '${{ env.SERVICE }}'
         region: '${{ env.REGION }}'
         project_id: '${{ env.PROJECT_ID }}'
-        source: '.'
+        image: '${{ env.IMAGE }}'
         flags: '--allow-unauthenticated --max-instances=1 --port=8080'
 
     - name: 'show output'
       run: 'echo ${{ steps.deploy.outputs.url }}'
+
+    - name: Remove temporary Docker builder and local build cache
+      if: always()
+      run: |
+        if docker buildx inspect "$DOCKER_BUILDER" >/dev/null 2>&1; then
+          docker buildx rm --force "$DOCKER_BUILDER"
+        fi
