@@ -13,6 +13,9 @@
     "dependencies": {
         "astro": "7.4.7"
     },
+    "overrides": {
+        "css-what": "8.1.0"
+    },
     "engines": {
         "node": ">=24",
         "npm": ">=11"
